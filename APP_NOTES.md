@@ -33,6 +33,13 @@ Use Node.js 22 and `npm ci`.
 - `npm test -- --run`
 - `npx eslint . --ext js,jsx --max-warnings 0`
 - `npx vite build` (`npm run build` runs the lint and `npm ci` first)
+- `npm --prefix acceptance test` for the browser tests, after
+  `npm ci --prefix acceptance` and
+  `npx --prefix acceptance playwright install chromium`. They build the app
+  themselves. Most of them replace rs.js with
+  [acceptance/rs-stub](acceptance/rs-stub/README.md) and block the service
+  worker, which has an rs.js of its own; `remotestorage.spec.cjs` uses the real
+  rs.js and the service worker with a local storage server.
 
 `npm run deploy` and `npm run betatest` publish to the upstream author's
 servers. Do not run them.
