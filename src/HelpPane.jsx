@@ -70,7 +70,7 @@ mobile: ${navigator.userAgentData?.mobile || ''}` +
         <p>The screen will sleep after its usual timeout, if you're in Low Power Mode, when the window is hidden, or when you select another note.</p>
 
         <h4>How do I sync notes between devices?</h4>
-        <p>Create an <a href="https://remotestorage.io/get/" target="_blank" rel="noreferrer">account native to remoteStorage</a> with a third-party provider (or use an existing Dropbox or Google Drive account, with some limitations). Then use the widget in the lower-left of the list panel to connect to it.</p>
+        <p>Create an <a href="https://remotestorage.io/get/" target="_blank" rel="noreferrer">account native to remoteStorage</a> with a third-party provider (or use an existing Nextcloud, Solid, Dropbox, Google Drive or OneDrive account, with some limitations). Then use the widget in the lower-left of the list panel to connect to it.</p>
         <svg style={{position: 'relative', bottom: '1.2ex'}}
              className="rs-main-logo" id="rs-main-logo-remotestorage" version="1.1" width="0.739008in" height="0.853339in"
              viewBox="0 0 739 853"> <g> <polygon className="rs-logo-shape"

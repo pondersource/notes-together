@@ -9,7 +9,8 @@ import {clientDeserializeHtml} from "./service-worker-utils.js";
 import {shortenTitle} from "./Note.js";
 
 
-precacheAndRoute(self.__WB_MANIFEST);   // replaced during build w/ serialized precache manifest entries
+precacheAndRoute(self.__WB_MANIFEST,   // replaced during build w/ serialized precache manifest entries
+    {ignoreURLParametersMatching: [/./]});   // The search is in the URL, and must not keep the app from opening offline.
 
 registerRoute(new RegExp('/create-from-share'), acceptShare, 'POST');
 
