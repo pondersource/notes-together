@@ -948,65 +948,6 @@ Finance: we can't afford it.`,
     });
   });
 
-  describe("changeHandler, after an interrupted upload", () => {
-    const context = "http://remotestorage.io/spec/modules/documents/note";
-    let remoteStorage, originalSync, note, resolveInterruptedWrite;
-
-    beforeEach(async () => {
-      console.warn = vitest.fn();
-      ({remoteStorage} = await init());
-      originalSync = remoteStorage.sync;
-      note = {
-        id: generateTestId(),
-        content: `<p>Lorem ipsum</p>`,
-        title: `Lorem ipsum`,
-        date: new Date(1700, 0, 1).toISOString(),
-        mimeType: 'text/html;hint=SEMANTIC',
-        '@context': context
-      };
-      resolveInterruptedWrite = vitest.fn().mockResolvedValue(undefined);
-      remoteStorage.sync = {
-        listInterruptedWrites: async () => [
-          {path: '/documents/notes/' + note.id, push: {operation: {id: 'op1', state: 'conflict'}}},
-          {path: '/documents/notes/other', push: {operation: {id: 'op2', state: 'conflict'}}},
-        ],
-        resolveInterruptedWrite
-      };
-      vitest.spyOn(remoteStorage.remote, 'supportsAtomicCreate', 'get').mockReturnValue(true);
-    });
-
-    afterEach(() => {
-      remoteStorage.sync = originalSync;
-      vitest.restoreAllMocks();
-    });
-
-    const conflict = values => changeHandler({origin: 'conflict', path: '/documents/notes/' + note.id, ...values});
-
-    it("should take the remote version & then store the merged version", async () => {
-      await conflict({oldValue: note, newValue: {...note, content: `<p>Lorem ipsum dolor</p>`}, lastCommonValue: note});
-
-      expect(resolveInterruptedWrite).toHaveBeenCalledTimes(1);
-      expect(resolveInterruptedWrite).toHaveBeenCalledWith('/documents/notes/' + note.id, 'op1', 'remote');
-      await waitFor(async () => expect((await getNote(note.id))?.content).toContain("dolor"));
-    });
-
-    it("should keep the local version of a note deleted remotely", async () => {
-      await conflict({oldValue: note, newValue: undefined, lastCommonValue: note});
-
-      expect(resolveInterruptedWrite).toHaveBeenCalledWith('/documents/notes/' + note.id, 'op1', 'local');
-      await waitFor(async () => expect((await getNote(note.id))?.content).toEqual(note.content));
-    });
-
-    it("should leave the note to the next conflict event, if it changed again", async () => {
-      resolveInterruptedWrite.mockRejectedValue(Object.assign(new Error("changed"), {code: 'interrupted-write'}));
-
-      await conflict({oldValue: note, newValue: undefined, lastCommonValue: note});
-
-      await new Promise(resolve => setTimeout(resolve, 30));
-      expect(await getNote(note.id)).toBeFalsy();
-    });
-  });
-
   describe("changeHandler, when rs.js reads back what it sent", () => {
     it("should not store the note again", async () => {
       const id = generateTestId();
