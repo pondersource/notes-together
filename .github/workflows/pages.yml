@@ -25,6 +25,9 @@ jobs:
       - run: npm test -- --run
       - run: npm run generate-pwa-assets
       - run: npx vite build
+      - run: npm ci --prefix acceptance
+      - run: npx --prefix acceptance playwright install --with-deps chromium
+      - run: npm --prefix acceptance test
       - uses: actions/checkout@v4
         with:
           repository: pondersource/remotestorage.js

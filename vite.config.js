@@ -1,11 +1,17 @@
 import { defaultClientConditions, defineConfig } from 'vite'
+import { configDefaults } from 'vitest/config'
 import react from '@vitejs/plugin-react-swc'
 import { VitePWA } from 'vite-plugin-pwa'
 import manifest from './resources/manifest.json'
+import { fileURLToPath } from 'node:url'
+
+// The browser tests replace rs.js, see acceptance/rs-stub/README.md.
+const stub = fileURLToPath(new URL('./acceptance/rs-stub/index.mjs', import.meta.url))
 
 // https://vitejs.dev/config/
 export default defineConfig({
   build: {sourcemap: false},
+  resolve: {alias: process.env.RS_STUB ? [{find: /^remotestoragejs$/, replacement: stub}] : []},
   plugins: [
     react(),
     VitePWA({
@@ -31,6 +37,7 @@ export default defineConfig({
     })
   ],
   test: {
+    exclude: [...configDefaults.exclude, 'acceptance/**'],   // Playwright runs those.
     environment: 'jsdom',
     environmentOptions: {jsdom: {url: "https://testorigin.org/", resources: "usable", pretendToBeVisual: true}},
     globals: true,
