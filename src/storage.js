@@ -38,8 +38,6 @@ function init(dbName) {
 /** exposed only for testing */
 async function changeHandler(evt) {
   try {
-    if ('conflict' === evt.origin && ! await settleInterruptedWrite(evt)) { return; }
-
     const context = evt.newValue?.['@context'] || evt.oldValue?.['@context'] || evt.lastCommonValue?.['@context'] || '';
     const dataType = /[^/]+$/.exec(context)?.[0];
     switch (dataType) {
@@ -147,31 +145,6 @@ async function changeHandler(evt) {
 }
 
 /**
- * When the connection drops during an upload, rs.js can't know whether it arrived. If the remote copy
- * then turns out to be different, rs.js emits a 'conflict' event, but doesn't sync the document until the
- * app decides. After this it's like a common conflict: changeHandler can store the version to keep.
- * @param {Object} evt conflict event
- * @returns {Promise<boolean>} false if a document changed again, so there will be another conflict event
- */
-async function settleInterruptedWrite(evt) {
-  try {
-    const {sync, remote} = await remotePrms;
-    // Keeps the local version of a document that was deleted remotely. Not every storage can do that safely.
-    const choice = !evt.newValue && remote?.supportsAtomicCreate ? 'local' : 'remote';
-    for (const node of await sync?.listInterruptedWrites() ?? []) {
-      if (node.path === evt.path && 'conflict' === node.push.operation?.state) {
-        await sync.resolveInterruptedWrite(node.path, node.push.operation.id, choice);
-      }
-    }
-  } catch (err) {
-    if ('interrupted-write' === err?.code) { return false; }
-    console.error("while settling interrupted write:", err);
-  }
-  return true;
-}
-
-
-/**
  * Takes what an OAuth login added out of the page's address, after rs.js has read it. Otherwise,
  * reloading the page would repeat it, and rs.js would wait forever for a token that doesn't come.
  */
@@ -248,7 +221,6 @@ function initRemote() {
         if (!isReady) { remoteStorage.remote?.stopWaitingForToken(); }   // after a refused login, 'ready' only fires after this
         return;
       }
-      if ('interrupted-write' === err?.code) { return; }   // A conflict event follows; see settleInterruptedWrite.
       if ("SyncError" === err?.name) {
         const timeDiff = Date.now() - lastNotificationTime + 8000;
         if (timeDiff > notificationTimeout) {

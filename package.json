@@ -39,7 +39,7 @@
     "react-router-dom": "^6.16.0",
     "react-transition-group": "^4.4.5",
     "remotestorage-widget": "file:vendor/remotestorage-widget-1.8.2-pondersource.6-atomic.1.tgz",
-    "remotestoragejs": "file:vendor/remotestoragejs-2.0.0-beta.10-pondersource.10-atomic.1.tgz",
+    "remotestoragejs": "file:vendor/remotestoragejs-2.0.0-beta.10-pondersource.14.tgz",
     "slate": "0.123.0",
     "slate-history": "^0.115.0",
     "slate-hyperscript": "^0.115.0",
