@@ -17,6 +17,9 @@ const WORD_LENGTH_MAX = 60;
 const TAG_LENGTH_MAX = 100;
 const STORE_OBJECT_DELAY = 2000;
 
+// The build of our Pages workflow has Atomic's SDK next to the app. (Never called in the Service Worker.)
+RemoteStorage.Atomic.loadSDK = () => import(/* @vite-ignore */ new URL('atomic-sdk/index.mjs', document.baseURI).href);
+
 let initPrms;
 let isFirstLaunch;
 let persistenceAttempted = false;
@@ -35,6 +38,8 @@ function init(dbName) {
 /** exposed only for testing */
 async function changeHandler(evt) {
   try {
+    if ('conflict' === evt.origin && ! await settleInterruptedWrite(evt)) { return; }
+
     const context = evt.newValue?.['@context'] || evt.oldValue?.['@context'] || evt.lastCommonValue?.['@context'] || '';
     const dataType = /[^/]+$/.exec(context)?.[0];
     switch (dataType) {
@@ -42,7 +47,9 @@ async function changeHandler(evt) {
       case 'text':   // saved by Litewrite
         switch (evt.origin) {
           case 'remote':
-            if (evt.newValue) {   // create or update
+            if (evt.newValue && JSON.stringify(evt.newValue) === JSON.stringify(evt.oldValue)) {
+              // Solid and others: rs.js read back what was just sent. Storing it would reload the editor while the user types.
+            } else if (evt.newValue) {   // create or update
               // console.log("remoteStorage incoming upsert:", evt.newValue.id, evt.newValue.title);
               await upsertNote(deserializeNote(evt.newValue), 'REMOTE');
             } else {   // delete
@@ -139,24 +146,81 @@ async function changeHandler(evt) {
   }
 }
 
+/**
+ * When the connection drops during an upload, rs.js can't know whether it arrived. If the remote copy
+ * then turns out to be different, rs.js emits a 'conflict' event, but doesn't sync the document until the
+ * app decides. After this it's like a common conflict: changeHandler can store the version to keep.
+ * @param {Object} evt conflict event
+ * @returns {Promise<boolean>} false if a document changed again, so there will be another conflict event
+ */
+async function settleInterruptedWrite(evt) {
+  try {
+    const {sync, remote} = await remotePrms;
+    // Keeps the local version of a document that was deleted remotely. Not every storage can do that safely.
+    const choice = !evt.newValue && remote?.supportsAtomicCreate ? 'local' : 'remote';
+    for (const node of await sync?.listInterruptedWrites() ?? []) {
+      if (node.path === evt.path && 'conflict' === node.push.operation?.state) {
+        await sync.resolveInterruptedWrite(node.path, node.push.operation.id, choice);
+      }
+    }
+  } catch (err) {
+    if ('interrupted-write' === err?.code) { return false; }
+    console.error("while settling interrupted write:", err);
+  }
+  return true;
+}
+
+
+/**
+ * Takes what an OAuth login added out of the page's address, after rs.js has read it. Otherwise,
+ * reloading the page would repeat it, and rs.js would wait forever for a token that doesn't come.
+ */
+function removeOAuthParams() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('code') && !url.searchParams.has('error')) { return; }
+  for (const name of ['code', 'state', 'iss', 'error', 'error_description']) {
+    url.searchParams.delete(name);
+  }
+  window.history.replaceState(window.history.state, '', url);
+}
+
+
 let remotePrms;
 
 function initRemote() {
   remotePrms = new Promise((resolve) => {
     const remoteStorage = new RemoteStorage({modules: [RemoteNotes], cache: true});
+    // Solid and LWS read the address later, and clean it up themselves.
+    if ('undefined' !== typeof window && !['solid', 'lws'].includes(remoteStorage.backend)) {
+      removeOAuthParams();
+    }
+
+    // Public ids of the Ponder Source apps, no secrets. Each provider has to know the address of this app before its login works.
     remoteStorage.setApiKeys({
-      googledrive: '1058652152054-bqj3aev2b7ik8mc2k9co7k4p0f5rvuv2.apps.googleusercontent.com',
-      dropbox: 'swcj8jbc9i1jf1m',
+      googledrive: '682507954614-erhifm4fj4dt7ft6duto0smcp54fmi6i.apps.googleusercontent.com',
+      dropbox: 'gaezgoax9khjilj',
+      onedrive: '580dcb92-f05e-4ec9-ac33-48f005b8bd01',
     });
     remoteStorage.access.claim('documents', 'rw');
 
     remoteStorage.caching.enable('/documents/notes/');
 
+    let isReady = false;
     remoteStorage.on('ready', function () {
+      isReady = true;
       console.info("remoteStorage ready");
       resolve(remoteStorage);
 
       remoteStorage.documents.subscribe(changeHandler);
+
+      // Disconnecting in another tab deletes the cache of rs.js, which this instance can't use from then on.
+      remoteStorage.local?.db?.addEventListener('versionchange', () => {
+        if ('undefined' === typeof window) {
+          initRemote();   // The Service Worker needs a new instance, to accept the next share.
+        } else {
+          transientMsg("Reload this page — storage was disconnected in another tab");
+        }
+      });
     });
 
     remoteStorage.on('connected', async () => {
@@ -180,7 +244,11 @@ function initRemote() {
 
     remoteStorage.on('error', function (err) {
       // console.error("remoteStorage error:" /*, err?.name, err?.message*/ , err);
-      if ('Unauthorized' === err?.name) { return; }
+      if ('Unauthorized' === err?.name) {
+        if (!isReady) { remoteStorage.remote?.stopWaitingForToken(); }   // after a refused login, 'ready' only fires after this
+        return;
+      }
+      if ('interrupted-write' === err?.code) { return; }   // A conflict event follows; see settleInterruptedWrite.
       if ("SyncError" === err?.name) {
         const timeDiff = Date.now() - lastNotificationTime + 8000;
         if (timeDiff > notificationTimeout) {
@@ -358,4 +426,4 @@ async function listTags() {
   return await remoteStorage.documents.getAllTags();
 }
 
-export {WORD_LENGTH_MAX, TAG_LENGTH_MAX, STORE_OBJECT_DELAY, init, changeHandler, upsertNote, getNoteDb as getNote, deleteNote, findStubs, findNoteIds, parseWords, normalizeWord, checkpointSearch, listSuggestions, saveTag, deleteTag, listTags};
+export {WORD_LENGTH_MAX, TAG_LENGTH_MAX, STORE_OBJECT_DELAY, init, changeHandler, upsertNote, getNoteDb as getNote, deleteNote, findStubs, findNoteIds, parseWords, normalizeWord, checkpointSearch, listSuggestions, saveTag, deleteTag, listTags, removeOAuthParams};

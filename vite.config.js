@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defaultClientConditions, defineConfig } from 'vite'
 import react from '@vitejs/plugin-react-swc'
 import { VitePWA } from 'vite-plugin-pwa'
 import manifest from './resources/manifest.json'
@@ -21,6 +21,9 @@ export default defineConfig({
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,woff,woff2,json}'],
         globIgnores: ['**/node_modules/**/*', '**/google*.html'],
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,   // the bundle must be in the precache, or the app doesn't open offline
+        // A Service Worker has no document: without this, a dependency calls document.createElement and the worker never installs.
+        buildPlugins: {vite: [{name: 'worker-conditions', config: () => ({resolve: {conditions: ['worker', ...defaultClientConditions]}})}]},
         minify: false,
         sourcemap: true,
       },

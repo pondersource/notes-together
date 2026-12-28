@@ -256,7 +256,7 @@ function App() {
       const widget = document.getElementById('remotestorage-widget');
       if (!widget) {
         // console.info("remoteStorage displaying login widget");
-        const widget = new Widget(remoteStorage);
+        const widget = new Widget(remoteStorage, {solidProviders: {allowAnyProvider: true}});
         widget.attach('panelMain');   // login
       }
 

@@ -12,7 +12,7 @@ import {
   findStubs,
   changeHandler,
   saveTag,
-  listTags, deleteTag, TAG_LENGTH_MAX, STORE_OBJECT_DELAY, upsertNote
+  listTags, deleteTag, TAG_LENGTH_MAX, STORE_OBJECT_DELAY, upsertNote, removeOAuthParams
 } from "./storage";
 import {getNoteDb} from "./idbNotes";
 import {findFillerNoteIds} from "./idbNotes";
@@ -945,6 +945,108 @@ Finance: we can't afford it.`,
       expect(window.postMessage).toHaveBeenCalledWith({kind: 'TAG_CHANGE'}, expect.anything());
       expect(console.warn).toHaveBeenCalledTimes(1);
       expect(console.warn).toHaveBeenCalledWith("remoteStorage incoming savedSearch conflict", undefined, undefined, expect.anything(), expect.anything());
+    });
+  });
+
+  describe("changeHandler, after an interrupted upload", () => {
+    const context = "http://remotestorage.io/spec/modules/documents/note";
+    let remoteStorage, originalSync, note, resolveInterruptedWrite;
+
+    beforeEach(async () => {
+      console.warn = vitest.fn();
+      ({remoteStorage} = await init());
+      originalSync = remoteStorage.sync;
+      note = {
+        id: generateTestId(),
+        content: `<p>Lorem ipsum</p>`,
+        title: `Lorem ipsum`,
+        date: new Date(1700, 0, 1).toISOString(),
+        mimeType: 'text/html;hint=SEMANTIC',
+        '@context': context
+      };
+      resolveInterruptedWrite = vitest.fn().mockResolvedValue(undefined);
+      remoteStorage.sync = {
+        listInterruptedWrites: async () => [
+          {path: '/documents/notes/' + note.id, push: {operation: {id: 'op1', state: 'conflict'}}},
+          {path: '/documents/notes/other', push: {operation: {id: 'op2', state: 'conflict'}}},
+        ],
+        resolveInterruptedWrite
+      };
+      vitest.spyOn(remoteStorage.remote, 'supportsAtomicCreate', 'get').mockReturnValue(true);
+    });
+
+    afterEach(() => {
+      remoteStorage.sync = originalSync;
+      vitest.restoreAllMocks();
+    });
+
+    const conflict = values => changeHandler({origin: 'conflict', path: '/documents/notes/' + note.id, ...values});
+
+    it("should take the remote version & then store the merged version", async () => {
+      await conflict({oldValue: note, newValue: {...note, content: `<p>Lorem ipsum dolor</p>`}, lastCommonValue: note});
+
+      expect(resolveInterruptedWrite).toHaveBeenCalledTimes(1);
+      expect(resolveInterruptedWrite).toHaveBeenCalledWith('/documents/notes/' + note.id, 'op1', 'remote');
+      await waitFor(async () => expect((await getNote(note.id))?.content).toContain("dolor"));
+    });
+
+    it("should keep the local version of a note deleted remotely", async () => {
+      await conflict({oldValue: note, newValue: undefined, lastCommonValue: note});
+
+      expect(resolveInterruptedWrite).toHaveBeenCalledWith('/documents/notes/' + note.id, 'op1', 'local');
+      await waitFor(async () => expect((await getNote(note.id))?.content).toEqual(note.content));
+    });
+
+    it("should leave the note to the next conflict event, if it changed again", async () => {
+      resolveInterruptedWrite.mockRejectedValue(Object.assign(new Error("changed"), {code: 'interrupted-write'}));
+
+      await conflict({oldValue: note, newValue: undefined, lastCommonValue: note});
+
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(await getNote(note.id)).toBeFalsy();
+    });
+  });
+
+  describe("changeHandler, when rs.js reads back what it sent", () => {
+    it("should not store the note again", async () => {
+      const id = generateTestId();
+      const note = {
+        id,
+        content: `<p>first</p>`,
+        title: `first`,
+        date: new Date(1700, 0, 1).toISOString(),
+        mimeType: 'text/html;hint=SEMANTIC',
+        '@context': "http://remotestorage.io/spec/modules/documents/note"
+      };
+      await upsertNote(deserializeNote({...note, content: `<p>first, and more</p>`}), undefined);
+
+      await changeHandler({origin: 'remote', oldValue: note, newValue: {...note}});
+
+      expect((await getNote(id)).content).toEqual(`<p>first, and more</p>`);
+    });
+  });
+
+  describe("removeOAuthParams", () => {
+    afterEach(() => window.history.replaceState(null, '', '/'));
+
+    it("should remove only what the login added", () => {
+      window.history.replaceState({a: 1}, '', '/?words=milk&code=abc&state=xyz&iss=x#h');
+      removeOAuthParams();
+      expect(window.location.search).toEqual('?words=milk');
+      expect(window.location.hash).toEqual('#h');
+      expect(window.history.state).toEqual({a: 1});
+    });
+
+    it("should remove a refused login", () => {
+      window.history.replaceState(null, '', '/?error=access_denied&error_description=no&state=xyz');
+      removeOAuthParams();
+      expect(window.location.search).toEqual('');
+    });
+
+    it("should leave other addresses alone", () => {
+      window.history.replaceState(null, '', '/?words=state');
+      removeOAuthParams();
+      expect(window.location.search).toEqual('?words=state');
     });
   });
 
